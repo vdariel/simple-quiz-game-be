@@ -28,6 +28,12 @@ return [
         'region' => env('AWS_DEFAULT_REGION', 'us-east-1'),
     ],
 
+    'pixabay' => [
+        'key' => env('PIXABAY_API_KEY'),
+        'url' => env('PIXABAY_API_URL', 'https://pixabay.com/api'),
+        'language' => env('PIXABAY_LANGUAGE', 'en'),
+    ],
+
     'slack' => [
         'notifications' => [
             'bot_user_oauth_token' => env('SLACK_BOT_USER_OAUTH_TOKEN'),
