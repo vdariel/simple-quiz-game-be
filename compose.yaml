@@ -1,0 +1,139 @@
+name: simple-quiz-game
+
+services:
+  environment:
+    build:
+      context: .
+      target: app
+    entrypoint: ["initialize-environment"]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "test", "-r", "/run/laravel-environment/.env.production"]
+      interval: 5s
+      timeout: 2s
+      retries: 5
+      start_period: 5s
+    secrets:
+      - laravel_env_encryption_key
+    volumes:
+      - ./.env.production.encrypted:/var/www/html/.env.production.encrypted:ro
+      - runtime_environment:/run/laravel-environment
+
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    depends_on:
+      environment:
+        condition: service_healthy
+    environment:
+      POSTGRES_DB_FILE: /run/laravel-environment/postgres-database
+      POSTGRES_PASSWORD_FILE: /run/laravel-environment/postgres-password
+      POSTGRES_USER_FILE: /run/laravel-environment/postgres-username
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -q"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    volumes:
+      - postgres_data:/var/lib/postgresql
+      - runtime_environment:/run/laravel-environment:ro
+
+  redis:
+    image: redis:8-alpine
+    restart: unless-stopped
+    depends_on:
+      environment:
+        condition: service_healthy
+    command: ["redis-server", "/run/laravel-environment/redis.conf"]
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "redis-cli --no-auth-warning -a \"$$(cat /run/laravel-environment/redis-password)\" ping | grep -q PONG",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    volumes:
+      - redis_data:/data
+      - runtime_environment:/run/laravel-environment:ro
+
+  app:
+    build:
+      context: .
+      target: app
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      APP_ENV: production
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "php",
+          "-r",
+          "exit(@fsockopen('127.0.0.1', 9000) ? 0 : 1);",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    volumes:
+      - app_storage:/var/www/html/storage
+      - runtime_environment:/run/laravel-environment:ro
+
+  migrate:
+    build:
+      context: .
+      target: app
+    restart: "no"
+    depends_on:
+      environment:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      APP_ENV: production
+    command: ["php", "artisan", "migrate", "--force", "--no-interaction"]
+    volumes:
+      - runtime_environment:/run/laravel-environment:ro
+
+  nginx:
+    build:
+      context: .
+      target: nginx
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    ports:
+      - "${APP_PORT:-8080}:80"
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--spider", "http://127.0.0.1/up"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    volumes:
+      - app_storage:/var/www/html/storage:ro
+
+secrets:
+  laravel_env_encryption_key:
+    environment: LARAVEL_ENV_ENCRYPTION_KEY
+
+volumes:
+  app_storage:
+  postgres_data:
+  redis_data:
+  runtime_environment:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: size=1m,mode=0755
+
